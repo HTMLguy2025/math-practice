@@ -1,4 +1,4 @@
-const CURRENT_VERSION = '4.2.2';
+const CURRENT_VERSION = '4.3.0';
 
 document.addEventListener('DOMContentLoaded', () => {
     const footer = document.querySelector('.textOnTheRight');

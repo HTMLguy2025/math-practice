@@ -1,8 +1,9 @@
-# Version 4.3.1
+# Version 4.3.2
 
 ## Mix & Match
 
-- **One problem flows straight into the next.** The "Next up" screen between problems is gone.
+- **No more flashing** when the next problem is a different kind. It appears like any other next question, with your last answer shown at the top.
+- The "Next up" screen between problems is gone.
 - Fixed: when the site was opened from files on your computer, answers weren't counted and you only ever got one kind of problem.
 
 ## My progress

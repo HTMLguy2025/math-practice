@@ -14,6 +14,44 @@
         try { window.parent.postMessage(msg, '*'); } catch (e) {}
     };
 
+    // The "last question" line at the top of an exercise, so the next one can show it.
+    const lastLine = () => {
+        const part = (id) => (document.getElementById(id) || { textContent: '' }).textContent.trim();
+        if (document.getElementById('previousQuestionNum1')) {     // simple operations
+            const text = part('previousQuestionNum1') + ' ' + part('previousQuestionOperator') + ' ' +
+                part('previousQuestionNum2') + ' = ' + part('previousQuestionAnswer');
+            return { text, html: text, cls: 'prev-area' };
+        }
+        const area = document.getElementById('prevArea');
+        return area ? { text: area.textContent, html: area.innerHTML, cls: area.className } : null;
+    };
+
+    const showLast = (last) => {
+        if (!last) return;
+        const first = document.getElementById('previousQuestionNum1');
+        if (first) {
+            first.textContent = last.text;
+            [...first.parentElement.children].forEach(n => { if (n !== first) n.style.display = 'none'; });
+            return;
+        }
+        const area = document.getElementById('prevArea');
+        if (area) { area.innerHTML = last.html; area.className = last.cls; }
+    };
+
+    // Ask the host for the next exercise. Deferred so the answer is reported first.
+    const next = () => setTimeout(() => post({ type: 'mix:next', last: lastLine() }), 0);
+    window.MPMix = { next };
+
+    // Sent just before this page comes to the front.
+    window.addEventListener('message', (e) => {
+        if (e.source !== window.parent || !e.data || e.data.type !== 'mix:carry') return;
+        showLast(e.data.last);
+        const button = document.querySelector('#checkmark, #geoCheckmark, #nlCheckmark, #checkBtn');
+        if (e.data.celebrate && button && typeof spawnParticles === 'function') {
+            setTimeout(() => spawnParticles(button), 250);
+        }
+    });
+
     document.addEventListener('DOMContentLoaded', () => {
         // Defer one tick so the page's own init has filled in its labels.
         setTimeout(() => {
@@ -21,11 +59,10 @@
             const correctEl  = document.getElementById('questionscorrect');
             const modeEl     = document.getElementById('modeIndicator');
 
-            // The host shows one problem per page load, then swaps to another exercise.
-            // Stop this page replacing the answered problem with a new one of its own
-            // kind, which would flash up just before the swap.
-            if (typeof window.loadQuestion === 'function') window.loadQuestion = () => {};
-            if (typeof window.transitionToNext === 'function') window.transitionToNext = () => {};
+            // The host shows one problem per page load. Wherever this page would move on
+            // to another question of its own, ask the host for the next exercise instead.
+            if (typeof window.loadQuestion === 'function') window.loadQuestion = next;
+            if (typeof window.transitionToNext === 'function') window.transitionToNext = next;
 
             post({ type: 'mix:ready', label: modeEl ? modeEl.textContent : '' });
             if (!answeredEl || !correctEl) return;

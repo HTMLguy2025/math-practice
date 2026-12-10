@@ -298,6 +298,7 @@ const registerEventListeners = () => {
         saveTopScoreIfBetter();
         selectedAnswer = "";
         renderAnswer();
+        if (window.MPMix) MPMix.next();
     });
 
     DeleteButton.addEventListener('click', () => {

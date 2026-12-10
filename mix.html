@@ -45,29 +45,27 @@
             bottom: 84px;
         }
 
+        /* Both frames are always drawn, one on top of the other. Changing exercise
+           just brings the ready one to the front: no fade, so nothing flashes. */
         .mix-frame {
             position: absolute;
             inset: 0;
             width: 100%;
             height: 100%;
             border: 0;
-            background: transparent;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.12s ease;
+            background: var(--bg);
+            z-index: 1;
         }
 
-        .mix-frame.active {
-            opacity: 1;
-            pointer-events: auto;
-            transition: opacity 0.18s ease 0.08s;   /* in just after the last one goes */
-        }
+        .mix-frame.active { z-index: 2; }
 
         .mix-stage { outline: none; }
 
-        /* the moment between answering and the next problem: no taps */
-        .mix-stage.between .mix-frame { pointer-events: none; }
+        /* nothing to look at until the first exercise is ready */
+        .mix-stage:not(.started) .mix-frame { visibility: hidden; }
 
+        /* the instant between answering and the next problem: no taps */
+        .mix-stage.between .mix-frame { pointer-events: none; }
     </style>
 </head>
 <body class="darkTheme mix-host">
@@ -99,12 +97,6 @@
 
     <script>
         (() => {
-            // How long an answered problem stays up before the next one fades in:
-            // just long enough to see it was right, a little longer after a miss
-            // so the correct answer can be read.
-            const PAUSE_RIGHT_MS = 500;
-            const PAUSE_WRONG_MS = 1300;
-
             let playlist = [];
             try { playlist = JSON.parse(sessionStorage.getItem('mixPlaylist') || '[]'); } catch (e) {}
             playlist = playlist.filter(p => p && p.href);
@@ -128,6 +120,7 @@
             let upcoming = null;   // playlist item preloading in the other frame
             let upcomingReady = Promise.resolve();
             let locked = false;    // true while transitioning between questions
+            let lastAnswer = { correct: false, at: 0 };
 
             document.getElementById('mixMeta').textContent =
                 playlist.length + ' exercise' + (playlist.length === 1 ? '' : 's') + ' in this mix';
@@ -187,6 +180,9 @@
             const show = (idx, item) => {
                 frames[idx].classList.add('active');
                 frames[1 - idx].classList.remove('active');
+                frames[idx].inert = false;
+                frames[1 - idx].inert = true;       // the one behind can't be tabbed into
+                stage.classList.add('started');
                 active  = idx;
                 current = item;
                 modeIndicator.textContent = item.label;
@@ -194,35 +190,45 @@
                 focusActive();
             };
 
-            // Load the following problem out of sight, once the last one has faded.
+            // Load the following problem behind the one on screen.
             const queueNext = () => {
                 const item = pickNext(current);
                 const frame = frames[1 - active];
                 upcoming = item;
-                upcomingReady = new Promise(r => setTimeout(r, 300)).then(() => loadInto(frame, item));
+                upcomingReady = new Promise(r => setTimeout(r, 60)).then(() => loadInto(frame, item));
             };
 
             window.addEventListener('message', async (e) => {
                 // Only the exercise on screen may report. (Checking e.source rather than
                 // e.origin: when the site is opened from files, the origin arrives as
                 // "null" and never matches, so no answer was ever counted.)
-                if (!e.data || e.data.type !== 'mix:answered') return;
-                if (e.source !== frames[active].contentWindow) return;
-                if (locked) return;
+                if (!e.data || e.source !== frames[active].contentWindow) return;
+
+                if (e.data.type === 'mix:answered') {
+                    totals.answered++;
+                    if (e.data.correct) totals.correct++;
+                    renderScore();
+                    lastAnswer = { correct: e.data.correct, at: Date.now() };
+                    return;
+                }
+
+                // 'mix:next' arrives at the moment the exercise would have shown its own
+                // next question: straight away on most, after the answer is highlighted
+                // on multiple choice, and not at all while a missed question is retried.
+                if (e.data.type !== 'mix:next' || locked) return;
                 locked = true;
-
-                totals.answered++;
-                if (e.data.correct) totals.correct++;
-                renderScore();
-
-                // Take focus off the answered problem so stray keystrokes don't land on it.
                 stage.classList.add('between');
-                stage.focus();
+                stage.focus();      // stray keystrokes must not land on the answered problem
 
-                await Promise.all([
-                    new Promise(r => setTimeout(r, e.data.correct ? PAUSE_RIGHT_MS : PAUSE_WRONG_MS)),
-                    upcomingReady,
-                ]);
+                await upcomingReady;
+                const incoming = frames[1 - active];
+                incoming.contentWindow.postMessage({
+                    type: 'mix:carry',
+                    last: e.data.last,
+                    // an instant switch cuts off the burst for a right answer, so replay it
+                    celebrate: lastAnswer.correct && Date.now() - lastAnswer.at < 300,
+                }, '*');
+                await new Promise(r => setTimeout(r, 40));   // let it draw before it comes forward
 
                 show(1 - active, upcoming);
                 stage.classList.remove('between');

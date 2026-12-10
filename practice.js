@@ -272,8 +272,11 @@ const registerEventListeners = () => {
         LastQuesNum1.innerHTML = fmtTop(previous.n1);
         LastQuesNum2.innerHTML = fmtBottom(previous.n2);
         LastQuesAnswer.innerHTML = previousQuestionAnswer;
-        factNumberOne.innerHTML = fmtTop(current.n1);
-        factNumberTwo.innerHTML = fmtBottom(current.n2);
+        // In Mix & Match the answered problem stays up until the next exercise replaces it.
+        if (!document.documentElement.classList.contains('mix-embedded')) {
+            factNumberOne.innerHTML = fmtTop(current.n1);
+            factNumberTwo.innerHTML = fmtBottom(current.n2);
+        }
 
         questionsAnswered++;
         MPCoach.question(current.coach);

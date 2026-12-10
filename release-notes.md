@@ -1,4 +1,13 @@
-# Version 4.3.0
+# Version 4.3.1
+
+## Mix & Match
+
+- **One problem flows straight into the next.** The "Next up" screen between problems is gone.
+- Fixed: when the site was opened from files on your computer, answers weren't counted and you only ever got one kind of problem.
+
+## My progress
+
+- **Save a copy** now makes a much smaller file. Copies you saved before still load.
 
 ## Merry Christmas!
 

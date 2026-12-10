@@ -54,82 +54,20 @@
             background: transparent;
             opacity: 0;
             pointer-events: none;
-            transition: opacity 0.3s ease;
+            transition: opacity 0.12s ease;
         }
 
         .mix-frame.active {
             opacity: 1;
             pointer-events: auto;
+            transition: opacity 0.18s ease 0.08s;   /* in just after the last one goes */
         }
 
-        /* Interstitial shown between questions while the next page fades in */
+        .mix-stage { outline: none; }
 
-        .mix-interstitial {
-            position: absolute;
-            inset: 0;
-            z-index: 2;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 0.6rem;
-            background: rgba(var(--bg-rgb), 0.6);
-            backdrop-filter: blur(2px);
-            opacity: 0;
-            pointer-events: none;
-            outline: none;
-            transition: opacity 0.25s ease;
-        }
+        /* the moment between answering and the next problem: no taps */
+        .mix-stage.between .mix-frame { pointer-events: none; }
 
-        .mix-interstitial.show {
-            opacity: 1;
-            pointer-events: auto;
-        }
-
-        .mix-next-label {
-            font-size: 0.75rem;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
-            color: rgba(var(--text-rgb), 0.6);
-        }
-
-        .mix-next-title {
-            font-size: 1.4rem;
-            font-weight: 600;
-            text-align: center;
-            padding: 0 1rem;
-            color: rgba(var(--text-hi-rgb), 0.95);
-            text-shadow: 0 0 18px rgba(var(--accent-rgb), 0.35);
-        }
-
-        .mix-sweep {
-            width: 180px;
-            height: 4px;
-            margin-top: 0.4rem;
-            border-radius: 2px;
-            background: rgba(255, 255, 255, 0.1);
-            overflow: hidden;
-        }
-
-        .mix-sweep-fill {
-            height: 100%;
-            width: 0;
-            border-radius: 2px;
-            background: linear-gradient(90deg, var(--grad-a), var(--grad-b));
-        }
-
-        .mix-interstitial.show .mix-sweep-fill {
-            animation: mixSweep var(--feedback, 1000ms) linear forwards;
-        }
-
-        @keyframes mixSweep {
-            from { width: 0; }
-            to   { width: 100%; }
-        }
-
-        @media (max-width: 480px) {
-            .mix-next-title { font-size: 1.1rem; }
-        }
     </style>
 </head>
 <body class="darkTheme mix-host">
@@ -149,14 +87,9 @@
         </div>
     </div>
 
-    <div class="mix-stage" id="mixStage">
+    <div class="mix-stage" id="mixStage" tabindex="-1">
         <iframe class="mix-frame" id="frameA" title="Exercise"></iframe>
         <iframe class="mix-frame" id="frameB" title="Exercise"></iframe>
-        <div class="mix-interstitial" id="interstitial" tabindex="-1">
-            <div class="mix-next-label">Next up</div>
-            <div class="mix-next-title" id="nextTitle"></div>
-            <div class="mix-sweep"><div class="mix-sweep-fill"></div></div>
-        </div>
     </div>
 
     <div class="modeButtonRow">
@@ -166,9 +99,11 @@
 
     <script>
         (() => {
-            // How long the student sees the ✓/✗ feedback before the next
-            // exercise fades in.
-            const FEEDBACK_MS = 1000;
+            // How long an answered problem stays up before the next one fades in:
+            // just long enough to see it was right, a little longer after a miss
+            // so the correct answer can be read.
+            const PAUSE_RIGHT_MS = 500;
+            const PAUSE_WRONG_MS = 1300;
 
             let playlist = [];
             try { playlist = JSON.parse(sessionStorage.getItem('mixPlaylist') || '[]'); } catch (e) {}
@@ -186,8 +121,6 @@
 
             const frames        = [document.getElementById('frameA'), document.getElementById('frameB')];
             const stage         = document.getElementById('mixStage');
-            const interstitial  = document.getElementById('interstitial');
-            const nextTitle     = document.getElementById('nextTitle');
             const modeIndicator = document.getElementById('modeIndicator');
 
             let active   = 0;      // index into frames
@@ -196,7 +129,6 @@
             let upcomingReady = Promise.resolve();
             let locked = false;    // true while transitioning between questions
 
-            document.documentElement.style.setProperty('--feedback', FEEDBACK_MS + 'ms');
             document.getElementById('mixMeta').textContent =
                 playlist.length + ' exercise' + (playlist.length === 1 ? '' : 's') + ' in this mix';
 
@@ -262,13 +194,18 @@
                 focusActive();
             };
 
+            // Load the following problem out of sight, once the last one has faded.
             const queueNext = () => {
-                upcoming = pickNext(current);
-                upcomingReady = loadInto(frames[1 - active], upcoming);
+                const item = pickNext(current);
+                const frame = frames[1 - active];
+                upcoming = item;
+                upcomingReady = new Promise(r => setTimeout(r, 300)).then(() => loadInto(frame, item));
             };
 
             window.addEventListener('message', async (e) => {
-                if (window.location.origin !== 'null' && e.origin !== window.location.origin) return;
+                // Only the exercise on screen may report. (Checking e.source rather than
+                // e.origin: when the site is opened from files, the origin arrives as
+                // "null" and never matches, so no answer was ever counted.)
                 if (!e.data || e.data.type !== 'mix:answered') return;
                 if (e.source !== frames[active].contentWindow) return;
                 if (locked) return;
@@ -278,19 +215,17 @@
                 if (e.data.correct) totals.correct++;
                 renderScore();
 
-                // Take focus off the exercise so stray keystrokes don't land on
-                // the question it has already moved on to underneath.
-                nextTitle.textContent = upcoming ? upcoming.label : '';
-                interstitial.classList.add('show');
-                interstitial.focus();
+                // Take focus off the answered problem so stray keystrokes don't land on it.
+                stage.classList.add('between');
+                stage.focus();
 
                 await Promise.all([
-                    new Promise(r => setTimeout(r, FEEDBACK_MS)),
+                    new Promise(r => setTimeout(r, e.data.correct ? PAUSE_RIGHT_MS : PAUSE_WRONG_MS)),
                     upcomingReady,
                 ]);
 
                 show(1 - active, upcoming);
-                interstitial.classList.remove('show');
+                stage.classList.remove('between');
                 queueNext();
                 locked = false;
             });

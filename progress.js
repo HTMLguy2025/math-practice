@@ -243,10 +243,79 @@
         return out;
     };
 
+    // ---------- the compact file format ----------
+    // {"v":2,"from":"2026-12-01","names":[activity, ...],"days":[day, ...],"streak":[count,last,best,bonuses]}
+    // Each day is one flat list: [days since the previous one, goal, flags, then
+    // (activity number, points, answered, correct) for each activity].
+    // flags: 1 streak day, 2 bonus, 4 the day's totals follow the flags because they
+    // are not simply the sum of its activities (normally they are, so they are left out).
+    const DAY_MS = 86400000;
+    const dayNumber = (key) => Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10)) / DAY_MS;
+    const dayKey = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10);
+
+    const packLedger = (ledger) => {
+        const names = [], index = new Map();
+        const keys = Object.keys(ledger.days).sort();
+        let previous = keys.length ? dayNumber(keys[0]) : 0;
+        const days = keys.map(key => {
+            const d = ledger.days[key];
+            const sums = [0, 0, 0], acts = [];
+            Object.keys(d.act || {}).forEach(name => {
+                if (!index.has(name)) { index.set(name, names.length); names.push(name); }
+                const t = d.act[name];
+                t.forEach((v, i) => { sums[i] += v; });
+                acts.push(index.get(name), t[0], t[1], t[2]);
+            });
+            const odd = sums[0] !== d.p || sums[1] !== d.a || sums[2] !== d.c;
+            const n = dayNumber(key);
+            const row = [n - previous, d.g, (d.s ? 1 : 0) + (d.b ? 2 : 0) + (odd ? 4 : 0)];
+            previous = n;
+            return odd ? row.concat([d.p, d.a, d.c], acts) : row.concat(acts);
+        });
+        const s = ledger.streak;
+        return { v: 2, from: keys[0] || null, names, days, streak: [s.count, s.last, s.best, ledger.bonuses] };
+    };
+
+    // Turns a compact file back into the ledger layout. cleanLedger still checks every value.
+    const unpackLedger = (file) => {
+        const bad = () => new Error('That file is not a Math Practice progress file.');
+        if (!Array.isArray(file.days) || !Array.isArray(file.names) || !Array.isArray(file.streak)) throw bad();
+        if (file.days.length > 5000) throw new Error('That file has too many days.');
+        if (file.days.length && !isDateKey(String(file.from))) throw bad();
+        const days = {};
+        let n = file.days.length ? dayNumber(file.from) : 0;
+        file.days.forEach(row => {
+            if (!Array.isArray(row) || row.length < 3 || row.some(v => num(v) === null)) throw bad();
+            const [gap, g, flags] = row;
+            n += gap;
+            if (!(n >= 0 && n < 100000)) throw bad();
+            const odd = flags & 4;
+            const acts = row.slice(odd ? 6 : 3);
+            if (acts.length % 4) throw bad();
+            const act = {}, sums = [0, 0, 0];
+            for (let i = 0; i < acts.length; i += 4) {
+                const name = file.names[acts[i]];
+                if (typeof name !== 'string' || name === '__proto__') throw bad();
+                act[name] = acts.slice(i + 1, i + 4);
+                act[name].forEach((v, k) => { sums[k] += v; });
+            }
+            const [p, a, c] = odd ? row.slice(3, 6) : sums;
+            days[dayKey(n)] = { p, a, c, g, s: flags & 1 ? 1 : 0, b: flags & 2 ? 1 : 0, act };
+        });
+        const [count, last, best, bonuses] = file.streak;
+        return { v: 1, days, streak: { count, last, best }, bonuses };
+    };
+
+    // Accepts both the compact files and the older, longer ones.
+    const readFile = (text) => {
+        const raw = JSON.parse(text);
+        return cleanLedger(raw && raw.v === 2 ? unpackLedger(raw) : raw);
+    };
+
     document.getElementById('exportBtn').addEventListener('click', () => {
         const ledger = MPPoints.load();
         const n = Object.keys(ledger.days).length;
-        const blob = new Blob([JSON.stringify(ledger, null, 1)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify(packLedger(ledger))], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -268,7 +337,7 @@
         const reader = new FileReader();
         reader.onload = () => {
             let clean;
-            try { clean = cleanLedger(JSON.parse(String(reader.result))); }
+            try { clean = readFile(String(reader.result)); }
             catch (e) { say(e instanceof SyntaxError ? 'That file is not a Math Practice progress file.' : e.message, 'bad'); return; }
             const n = Object.keys(clean.days).length;
             if (!window.confirm('Replace the progress saved in this browser with this copy (' + n + (n === 1 ? ' day' : ' days') + ')?')) {
@@ -288,6 +357,6 @@
     window.addEventListener('storage', (e) => { if (e.key === MPPoints.KEY) render(); });
 
     // Exposed so the import checks can be exercised without a file picker.
-    window.MPProgress = { cleanLedger, render };
+    window.MPProgress = { cleanLedger, packLedger, readFile, render };
     render();
 })();

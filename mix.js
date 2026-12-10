@@ -21,6 +21,12 @@
             const correctEl  = document.getElementById('questionscorrect');
             const modeEl     = document.getElementById('modeIndicator');
 
+            // The host shows one problem per page load, then swaps to another exercise.
+            // Stop this page replacing the answered problem with a new one of its own
+            // kind, which would flash up just before the swap.
+            if (typeof window.loadQuestion === 'function') window.loadQuestion = () => {};
+            if (typeof window.transitionToNext === 'function') window.transitionToNext = () => {};
+
             post({ type: 'mix:ready', label: modeEl ? modeEl.textContent : '' });
             if (!answeredEl || !correctEl) return;
 
